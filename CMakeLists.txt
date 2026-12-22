@@ -66,3 +66,12 @@ target_link_libraries(DualSenseSynth
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags
     juce::juce_recommended_warning_flags)
+
+# Smoke test + editor screenshots (CI)
+option(DS_BUILD_CHECK "Build the headless check tool" OFF)
+if(DS_BUILD_CHECK)
+  add_executable(ds_check tools/Check.cpp)
+  target_link_libraries(ds_check PRIVATE DualSenseSynth)
+  target_compile_definitions(ds_check PRIVATE $<TARGET_PROPERTY:DualSenseSynth,COMPILE_DEFINITIONS>)
+  target_include_directories(ds_check PRIVATE $<TARGET_PROPERTY:DualSenseSynth,INCLUDE_DIRECTORIES>)
+endif()

@@ -18,10 +18,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Configure
         shell: bash
-        run: bash packaging/ci/run_logged.sh cmake -S . -B build -DCMAKE_BUILD_TYPE=$BUILD_TYPE
+        run: bash packaging/ci/run_logged.sh cmake -S . -B build -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DDS_BUILD_CHECK=ON
       - name: Build
         shell: bash
         run: bash packaging/ci/run_logged.sh cmake --build build --config $BUILD_TYPE --parallel 4
+      - name: Smoke test and screenshots
+        shell: bash
+        run: |
+          bin=$(find build -type f -name ds_check -perm +111 | head -1)
+          bash packaging/ci/run_logged.sh "$bin" shots
+      - name: Publish screenshots
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls shots/*.png || exit 0
+          gh release view preview >/dev/null 2>&1 || gh release create preview --target "$GITHUB_SHA" --prerelease --title "UI preview" --notes "Screenshots rendered by CI."
+          gh release upload preview shots/*.png --clobber
       - name: Ad-hoc sign + create installer (.pkg)
         run: bash packaging/macos/make_pkg.sh
       - uses: actions/upload-artifact@v4

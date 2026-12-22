@@ -33,7 +33,12 @@ SynthLookAndFeel::SynthLookAndFeel()
     setColour (PopupMenu::highlightedTextColourId, Colours::white);
     setColour (Label::textColourId, Colour (0xffc9ced4));
     setColour (TextButton::textColourOffId, Colour (0xffe8ecef));
-    setColour (TextButton::textColourOnId, Colour (0xffe8ecef));
+    setColour (TextButton::textColourOnId, kAccent);
+    setColour (Slider::trackColourId, kAccent.darker (0.2f));
+    setColour (Slider::backgroundColourId, Colour (0xff0b0c0e));
+    setColour (Slider::thumbColourId, kAccent2);
+    setColour (Slider::textBoxTextColourId, Colour (0xff9fe9db));
+    setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
 }
 
 void SynthLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, Slider&)
@@ -97,6 +102,7 @@ void SynthLookAndFeel::drawToggleButton (Graphics& g, ToggleButton& b, bool hl, 
 void SynthLookAndFeel::drawButtonBackground (Graphics& g, Button& b, const Colour&, bool hl, bool down)
 {
     auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+    down = down || b.getToggleState();
     ColourGradient base (down ? kMetalLo : kMetalHi, 0, r.getY(), down ? kMetalHi : kMetalLo, 0, r.getBottom(), false);
     g.setGradientFill (base); g.fillRoundedRectangle (r, 4.0f);
     g.setColour (hl ? kAccent : Colours::black.withAlpha (0.7f)); g.drawRoundedRectangle (r, 4.0f, 1.0f);
@@ -158,8 +164,8 @@ ScreenComponent::ScreenComponent (DualSenseProcessor& p) : proc (p) { startTimer
 AffineTransform ScreenComponent::padTransform() const
 {
     // controller design space: 460 x 220, drawn in the centre of the screen
-    const float s = jmin ((float) getHeight() - 52.0f, 230.0f) / 220.0f;
-    return AffineTransform::scale (s).translated (((float) getWidth() - 460.0f * s) * 0.5f, 10.0f);
+    const float s = ((float) getHeight() - 30.0f) / 215.0f;
+    return AffineTransform::scale (s).translated (((float) getWidth() - 460.0f * s) * 0.5f, 3.0f);
 }
 
 std::vector<ScreenComponent::Hit> ScreenComponent::hits() const
@@ -176,6 +182,7 @@ void ScreenComponent::mouseDown (const MouseEvent& e)
     auto& st = proc.hub->state;
     for (auto& h : hits())
         if (h.r.contains (pt)) { st.virtualButtons = st.virtualButtons.load() | h.bit; return; }
+    if (r2Area().contains (pt)) { st.vrt = 1.0f; return; }
     // right stick: click chooses a chord colour direction, click the centre to release
     const Point<float> c (285.0f, 150.0f);
     if (pt.getDistanceFrom (c) < 26.0f)
@@ -186,7 +193,7 @@ void ScreenComponent::mouseDown (const MouseEvent& e)
     }
 }
 void ScreenComponent::mouseDrag (const MouseEvent&) {}
-void ScreenComponent::mouseUp (const MouseEvent&) { proc.hub->state.virtualButtons = 0; }
+void ScreenComponent::mouseUp (const MouseEvent&) { proc.hub->state.virtualButtons = 0; proc.hub->state.vrt = 0.0f; }
 
 void ScreenComponent::paint (Graphics& g)
 {
@@ -206,49 +213,46 @@ void ScreenComponent::paint (Graphics& g)
     // ---- left column: chord
     {
         const int deg = proc.uiDegree.load();
-        g.setColour (kAccent.withAlpha (0.55f)); g.setFont (F (11.0f, true));
-        g.drawText ("CHORD", 22, 14, 160, 14, Justification::left);
-        g.setColour (deg >= 0 ? Colour (0xffeafffb) : Colour (0xff2c4a4d)); g.setFont (F (46.0f, true));
-        g.drawText (deg >= 0 ? ds::chordName (proc.uiRootPc.load(), (uint16_t) proc.uiRelMask.load()) : String ("--"), 20, 28, 190, 56, Justification::left);
-        g.setColour (kAccent2); g.setFont (F (12.0f, true));
+        g.setColour (kAccent.withAlpha (0.55f)); g.setFont (F (10.0f, true));
+        g.drawText ("CHORD", 18, 8, 160, 12, Justification::left);
+        g.setColour (deg >= 0 ? Colour (0xffeafffb) : Colour (0xff2c4a4d)); g.setFont (F (38.0f, true));
+        g.drawText (deg >= 0 ? ds::chordName (proc.uiRootPc.load(), (uint16_t) proc.uiRelMask.load()) : String ("--"), 16, 22, 240, 44, Justification::left);
+        g.setColour (kAccent2); g.setFont (F (11.0f, true));
         const bool jazz = proc.bankJazz.load();
-        g.drawText (String (jazz ? "JAZZ BANK  " : "COLOUR BANK  ") + ds::zoneLabel (proc.uiZone.load(), jazz), 22, 88, 190, 16, Justification::left);
+        g.drawText (String (jazz ? "JAZZ BANK  " : "COLOUR BANK  ") + ds::zoneLabel (proc.uiZone.load(), jazz), 18, 70, 240, 14, Justification::left);
         g.setColour (Colour (0xff7fa9a6)); g.setFont (F (11.0f));
-        g.drawText (String ("Scale ") + ds::scaleNames[(int) proc.apvts.getRawParameterValue ("scale")->load()] + " / "
-                        + ds::noteNames[(int) proc.apvts.getRawParameterValue ("key")->load()], 22, 106, 190, 14, Justification::left);
-        g.drawText (proc.arpOn.load() ? "Arp ON" : "Arp off", 22, 122, 90, 14, Justification::left);
-        g.drawText (proc.latch.load() ? "Latch ON" : "Latch off", 100, 122, 90, 14, Justification::left);
-        if (! connected)
-        {
-            g.setColour (kAccent2); g.setFont (F (11.0f, true));
-            g.drawFittedText ("No controller.\nClick the pads or play MIDI,\nor pair the DualSense (Bluetooth).", 22, 148, 190, 60, Justification::topLeft, 3);
-        }
+        g.drawText (String (ds::noteNames[(int) proc.apvts.getRawParameterValue ("key")->load()]) + " "
+                        + ds::scaleNames[(int) proc.apvts.getRawParameterValue ("scale")->load()], 18, 86, 240, 14, Justification::left);
+        g.drawText (connected ? "Hold R2 to play, add buttons to change" : "No pad: click R2 / buttons here", 18, 104, 250, 14, Justification::left);
     }
 
     // ---- right column: tilt / expression / LED
     {
-        const float rx0 = (float) getWidth() - 200.0f;
-        g.setColour (kAccent.withAlpha (0.55f)); g.setFont (F (11.0f, true));
-        g.drawText ("TILT", (int) rx0, 14, 80, 14, Justification::left);
-        const Rectangle<float> tb (rx0, 32.0f, 84.0f, 84.0f);
-        g.setColour (Colour (0xff0f2326)); g.fillEllipse (tb);
-        g.setColour (dim); g.drawEllipse (tb, 1.5f); g.drawLine (tb.getCentreX(), tb.getY(), tb.getCentreX(), tb.getBottom(), 1.0f);
-        g.drawLine (tb.getX(), tb.getCentreY(), tb.getRight(), tb.getCentreY(), 1.0f);
-        const float tx = st.tiltRoll.load(), ty = st.tiltPitch.load();
-        g.setColour (lit); g.fillEllipse (tb.getCentreX() + tx * 34.0f - 6.0f, tb.getCentreY() + ty * 34.0f - 6.0f, 12.0f, 12.0f);
-        g.setColour (kAccent.withAlpha (0.55f)); g.drawText ("EXPRESSION", (int) rx0 + 96, 14, 90, 14, Justification::left);
-        const float ex = proc.uiExpr.load();
-        g.setColour (Colour (0xff0f2326)); g.fillRoundedRectangle (rx0 + 100.0f, 32.0f, 16.0f, 84.0f, 3.0f);
-        g.setColour (lit); g.fillRoundedRectangle (rx0 + 100.0f, 32.0f + 84.0f * (1.0f - ex), 16.0f, 84.0f * ex, 3.0f);
+        const float x0 = (float) getWidth() - 270.0f;
+        auto tiltBar = [&] (float y, const char* t, float v, float deg)
+        {
+            g.setColour (kAccent.withAlpha (0.55f)); g.setFont (F (10.0f, true));
+            g.drawText (t, (int) x0, (int) y, 140, 12, Justification::left);
+            g.setColour (Colour (0xffeafffb));
+            g.drawText (String (deg, 1) + String (CharPointer_UTF8 ("\xc2\xb0")), (int) x0 + 160, (int) y, 90, 12, Justification::right);
+            const Rectangle<float> r (x0, y + 15.0f, 250.0f, 10.0f);
+            g.setColour (Colour (0xff0f2326)); g.fillRoundedRectangle (r, 4.0f);
+            g.setColour (lit);
+            const float w = std::abs (v) * 125.0f;
+            g.fillRect (v >= 0 ? r.getCentreX() : r.getCentreX() - w, r.getY() + 1.0f, w, 8.0f);
+            g.setColour (dim.brighter()); g.fillRect (r.getCentreX() - 0.5f, r.getY() - 2.0f, 1.0f, 14.0f);
+        };
+        tiltBar (8.0f, "TILT LEFT / RIGHT", st.tiltRoll.load(), st.rollDeg.load());
+        tiltBar (42.0f, "TILT FRONT / BACK", st.tiltPitch.load(), st.pitchDeg.load());
+
+        g.setColour (kAccent.withAlpha (0.55f)); g.setFont (F (10.0f, true));
+        g.drawText ("EXPRESSION", (int) x0, 78, 100, 12, Justification::left);
+        g.setColour (Colour (0xff0f2326)); g.fillRoundedRectangle (x0, 93.0f, 250.0f, 10.0f, 4.0f);
+        g.setColour (kAccent2); g.fillRoundedRectangle (x0, 93.0f, 250.0f * jlimit (0.0f, 1.0f, proc.uiExpr.load()), 10.0f, 4.0f);
         const uint32_t rgb = st.ledRgb.load();
         const Colour led (Colour::fromRGB ((uint8) (rgb >> 16), (uint8) (rgb >> 8), (uint8) rgb));
-        g.setColour (kAccent.withAlpha (0.55f)); g.drawText ("PAD LED", (int) rx0, 124, 80, 14, Justification::left);
-        g.setColour (led.withAlpha (0.3f)); g.fillRoundedRectangle (rx0 - 3.0f, 139.0f, 190.0f, 18.0f, 8.0f);
-        g.setColour (led); g.fillRoundedRectangle (rx0, 142.0f, 184.0f, 12.0f, 6.0f);
-        const int ld = proc.uiLeadDeg.load();
-        g.setColour (Colour (0xff7fa9a6)); g.setFont (F (11.0f));
-        g.drawText (ld >= 0 ? String ("Lead: degree ") + String (ld + 1) : String ("Lead: left stick"), (int) rx0, 164, 190, 14, Justification::left);
-        g.drawText (st.connected.load() ? "Controller linked" : "Virtual input", (int) rx0, 180, 190, 14, Justification::left);
+        g.setColour (kAccent.withAlpha (0.55f)); g.drawText ("PAD LED", (int) x0, 112, 80, 12, Justification::left);
+        g.setColour (led); g.fillRoundedRectangle (x0 + 60.0f, 114.0f, 190.0f, 9.0f, 4.0f);
     }
 
     // ---- controller
@@ -273,7 +277,7 @@ void ScreenComponent::paint (Graphics& g)
             g.setColour (dim); g.drawRoundedRectangle (r, 6.0f, 1.5f);
             g.setColour (Colour (0xffeafffb)); g.setFont (F (12.0f, true)); g.drawText (t, r, Justification::centred);
         };
-        trig (68.0f, st.lt.load(), "L2"); trig (320.0f, st.rt.load(), "R2");
+        trig (68.0f, st.lt.load(), "L2"); trig (320.0f, jmax (st.rt.load(), st.vrt.load()), "R2");
         auto shoulder = [&] (float x, bool d, const char* t)
         {
             Rectangle<float> r (x, 36.0f, 80.0f, 14.0f);
@@ -294,7 +298,7 @@ void ScreenComponent::paint (Graphics& g)
         }
 
         // degree buttons
-        const char* labels[8] = { "I", "ii", "iii", "IV", "V", "vi", "vii", "I+" };
+        const char* labels[8] = { "1", "2", "3", "4", "5", "6", "7", "8" };
         const Colour faceCol[4] = { Colour (0xffff7fb0), Colour (0xff4fe0a0), Colour (0xffff6b5e), Colour (0xff7fb2ff) }; // square, triangle, circle, cross
         const auto hs = hits();
         const int dpadIdx[4] = { 0, 1, 2, 3 };
@@ -363,7 +367,7 @@ void ScreenComponent::paint (Graphics& g)
     {
         const uint64_t notes = proc.uiNotes.load();
         const int first = 36, last = 96;
-        const float kx = 20.0f, kw = (float) getWidth() - 40.0f, ky = (float) getHeight() - 30.0f, kh = 22.0f;
+        const float kx = 14.0f, kw = (float) getWidth() - 28.0f, ky = (float) getHeight() - 24.0f, kh = 18.0f;
         int whites = 0;
         for (int n = first; n <= last; ++n) { const int pc = n % 12; if (pc == 0 || pc == 2 || pc == 4 || pc == 5 || pc == 7 || pc == 9 || pc == 11) ++whites; }
         const float ww = kw / (float) whites;
@@ -394,32 +398,99 @@ void ScreenComponent::paint (Graphics& g)
 }
 } // namespace ui
 
+// ------------------------------------------------------------------ Page
+namespace ui
+{
+void Page::paint (Graphics& g)
+{
+    for (auto& p : panels)
+    {
+        const auto r = p.r.toFloat();
+        g.setColour (Colours::black.withAlpha (0.3f)); g.fillRoundedRectangle (r, 8.0f);
+        g.setColour (Colours::white.withAlpha (0.09f)); g.drawRoundedRectangle (r, 8.0f, 1.0f);
+        g.setColour (kAccent2); g.setFont (F (11.0f, true));
+        g.drawText (p.title, p.r.getX() + 12, p.r.getY() + 5, p.r.getWidth() - 24, 14, Justification::left);
+    }
+}
+} // namespace ui
+
 // =================================================================== Editor
 DualSenseEditor::DualSenseEditor (DualSenseProcessor& p)
     : AudioProcessorEditor (&p), proc (p), screen (p)
 {
     setLookAndFeel (&lnf);
-    setSize (980, 640);
     addAndMakeVisible (screen);
+    for (auto* page : { &soundPage, &modPage, &playPage }) addChildComponent (*page);
 
     auto& a = proc.apvts;
-    auto addKnob = [&] (const char* id, const char* text, const char* suffix = "")
+    auto addKnob = [&] (Component& parent, const char* id, const char* text, const char* suffix = "")
     {
-        knobs.push_back (std::make_unique<ui::Knob> (a, id, text, suffix));
-        addAndMakeVisible (*knobs.back());
+        knobs[id] = std::make_unique<ui::Knob> (a, id, text, suffix);
+        parent.addAndMakeVisible (*knobs[id]);
     };
-    auto addChoice = [&] (const char* id, const char* text)
+    auto addChoice = [&] (Component& parent, const char* id, const char* text)
     {
-        choices.push_back (std::make_unique<ui::Choice> (a, id, text));
-        addAndMakeVisible (*choices.back());
+        choices[id] = std::make_unique<ui::Choice> (a, id, text);
+        parent.addAndMakeVisible (*choices[id]);
     };
-    addChoice ("key", "Key"); addChoice ("scale", "Scale"); addChoice ("wave", "Chord wave"); addChoice ("leadWave", "Lead wave");
-    addChoice ("tiltMode", "Tilt mode"); addChoice ("arpRate", "Arp rate"); addChoice ("arpPattern", "Arp pattern");
-    addKnob ("volume", "Volume"); addKnob ("detune", "Detune", " ct"); addKnob ("unison", "Unison"); addKnob ("cutoff", "Cutoff", " Hz");
-    addKnob ("res", "Reso"); addKnob ("attack", "Attack", " s"); addKnob ("release", "Release", " s"); addKnob ("sub", "Sub");
-    addKnob ("bass", "Bass"); addKnob ("reverb", "Reverb"); addKnob ("delay", "Delay"); addKnob ("glide", "Glide", " s");
-    addKnob ("tiltCut", "Tilt>Filter"); addKnob ("tiltVib", "Tilt>Vib"); addKnob ("bendRange", "Slide range", " st");
-    addKnob ("octave", "Octave"); addKnob ("leadOct", "Lead oct"); addKnob ("arpRange", "Arp range");
+    auto attach = [&] (ToggleButton& b, const char* id)
+    { buttonAtts.push_back (std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (a, id, b)); };
+
+    // global row
+    addChoice (*this, "key", "Key"); addChoice (*this, "scale", "Scale");
+
+    // sound page
+    auto& s = soundPage;
+    addChoice (s, "wave", "Wave A"); addChoice (s, "waveB", "Wave B"); addChoice (s, "leadWave", "Lead wave");
+    for (auto [id, text] : { std::pair<const char*, const char*> { "unison", "Unison" }, { "detune", "Detune" }, { "spread", "Stereo" },
+                             { "pw", "Pulse width" }, { "bass", "Bass note" }, { "bLevel", "B level" }, { "bOct", "B octave" },
+                             { "bSemi", "B semi" }, { "sub", "Sub" }, { "noise", "Noise" }, { "attack", "Attack" }, { "decay", "Decay" },
+                             { "sustain", "Sustain" }, { "release", "Release" }, { "glide", "Glide" }, { "cutoff", "Cutoff" },
+                             { "res", "Reso" }, { "drive", "Drive" }, { "fenvAmt", "Env amount" }, { "fenvDecay", "Env decay" },
+                             { "chorus", "Chorus" }, { "delay", "Delay" }, { "delayFb", "Feedback" }, { "reverb", "Reverb" },
+                             { "revSize", "Room size" }, { "volume", "Volume" } })
+        addKnob (s, id, text);
+    addChoice (s, "filterType", "Filter type"); addChoice (s, "delayDiv", "Delay time");
+
+    // mod page
+    for (auto [id, text] : { std::pair<const char*, const char*> { "bendRange", "Pitch range" }, { "tiltRange", "Tilt angle" },
+                             { "tiltDead", "Dead zone" }, { "tiltSmooth", "Smoothing" }, { "lfoRate", "LFO rate" },
+                             { "lfoPitch", "LFO>Pitch" }, { "lfoCut", "LFO>Filter" } })
+        addKnob (modPage, id, text);
+    addChoice (modPage, "lfoShape", "LFO shape");
+    for (int i = 0; i < ds::kNumSlots; ++i)
+    {
+        auto& sl = slots[i];
+        const String n (i + 1);
+        sl.number.setText (n, dontSendNotification);
+        sl.number.setFont (ui::F (13.0f, true));
+        for (int k = 0; k < ds::kNumSources; ++k) sl.source.addItem (ds::sourceNames[k], k + 1);
+        for (int k = 0; k < ds::kNumDests; ++k) sl.target.addItem (ds::destNames[k], k + 1);
+        sl.amount.setSliderStyle (Slider::LinearHorizontal);
+        sl.amount.setTextBoxStyle (Slider::TextBoxRight, false, 46, 18);
+        for (Component* c : std::initializer_list<Component*> { &sl.number, &sl.source, &sl.target, &sl.amount, &sl.learn })
+            modPage.addAndMakeVisible (c);
+        sl.sa = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (a, "modS" + n, sl.source);
+        sl.ta = std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment> (a, "modD" + n, sl.target);
+        sl.aa = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (a, "modA" + n, sl.amount);
+        sl.learn.onClick = [this, i]
+        {
+            learnSlot = learnSlot == i ? -1 : i;
+            for (int k = 1; k < ds::kNumSources; ++k) learnBase[k] = ds::sourceValue (proc.hub->state, k);
+        };
+    }
+    hint.setText ("Learn: click, then move the control you want (tilt, stick, trigger, touchpad).", dontSendNotification);
+    hint.setFont (ui::F (11.0f));
+    modPage.addAndMakeVisible (hint);
+
+    // play page
+    for (int i = 0; i < ds::kNumAssignable; ++i) addChoice (playPage, ds::assignableIds[i], ds::assignableNames[i]);
+    addChoice (playPage, "baseDegree", "R2 base chord"); addChoice (playPage, "arpRate", "Arp rate"); addChoice (playPage, "arpPattern", "Arp pattern");
+    for (auto [id, text] : { std::pair<const char*, const char*> { "octave", "Octave" }, { "leadOct", "Lead octave" }, { "inversion", "Inversion" },
+                             { "strum", "Strum (ms)" }, { "r2Curve", "R2 curve" }, { "arpRange", "Arp range" } })
+        addKnob (playPage, id, text);
+    playPage.addAndMakeVisible (leadBtn); playPage.addAndMakeVisible (colourBtn);
+    attach (leadBtn, "leadStick"); attach (colourBtn, "colourStick");
 
     for (auto* c : { &deviceBox, &presetBox }) addAndMakeVisible (*c);
     for (auto* b : { &rescanBtn, &reconnectBtn, &recentreBtn }) addAndMakeVisible (*b);
@@ -427,10 +498,21 @@ DualSenseEditor::DualSenseEditor (DualSenseProcessor& p)
     status.setFont (ui::F (11.0f, true));
     status.setJustificationType (Justification::centredRight);
     addAndMakeVisible (status);
+    presetLabel.setText ("PRESET", dontSendNotification);
+    presetLabel.setFont (ui::F (10.5f, true));
+    addAndMakeVisible (presetLabel);
+
+    const char* tabNames[3] = { "SOUND", "TILT & ASSIGN", "BUTTONS & CHORDS" };
+    for (int i = 0; i < 3; ++i)
+    {
+        tabs[i].setButtonText (tabNames[i]);
+        tabs[i].onClick = [this, i] { showPage (i); };
+        addAndMakeVisible (tabs[i]);
+    }
 
     for (int i = 0; i < proc.getNumPrograms(); ++i) presetBox.addItem (proc.getProgramName (i), i + 1);
-    presetBox.setSelectedId (proc.getCurrentProgram() + 1, dontSendNotification);
-    presetBox.onChange = [this] { proc.setCurrentProgram (presetBox.getSelectedId() - 1); };
+    presetBox.setTextWhenNothingSelected ("Choose a sound...");
+    presetBox.onChange = [this] { proc.loadPreset (presetBox.getSelectedId() - 1); };
 
     deviceBox.onChange = [this]
     {
@@ -444,18 +526,27 @@ DualSenseEditor::DualSenseEditor (DualSenseProcessor& p)
     bankBtn.onClick = [this] { proc.bankJazz = bankBtn.getToggleState(); };
     arpBtn.onClick = [this] { proc.arpOn = arpBtn.getToggleState(); };
     latchBtn.onClick = [this] { proc.latch = latchBtn.getToggleState(); };
-    r2Att = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (a, "r2expr", r2Btn);
-    ledAtt = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (a, "ledOn", ledBtn);
-    for (auto* b : { &bankBtn, &arpBtn, &latchBtn }) b->setClickingTogglesState (true);
+    attach (r2Btn, "r2expr"); attach (ledBtn, "ledOn");
 
+    setSize (1100, 720);
+    showPage (0);
     refreshDevices();
-    startTimerHz (10);
+    startTimerHz (20);
 }
 
 DualSenseEditor::~DualSenseEditor()
 {
     stopTimer();
     setLookAndFeel (nullptr);
+}
+
+void DualSenseEditor::showPage (int index)
+{
+    currentPage = index;
+    soundPage.setVisible (index == 0);
+    modPage.setVisible (index == 1);
+    playPage.setVisible (index == 2);
+    for (int i = 0; i < 3; ++i) tabs[i].setToggleState (i == index, dontSendNotification);
 }
 
 void DualSenseEditor::refreshDevices()
@@ -476,6 +567,24 @@ void DualSenseEditor::refreshDevices()
 void DualSenseEditor::timerCallback()
 {
     if (proc.hub->getDevicesVersion() != lastDevVersion) refreshDevices();
+    if (learnSlot >= 0)
+    {
+        int best = 0;
+        float bestDelta = 0.45f;
+        for (int k = 1; k < ds::kNumSources - 1; ++k)
+        {
+            const float d = std::abs (ds::sourceValue (proc.hub->state, k) - learnBase[k]);
+            if (d > bestDelta) { bestDelta = d; best = k; }
+        }
+        if (best > 0)
+        {
+            if (auto* prm = proc.apvts.getParameter ("modS" + String (learnSlot + 1)))
+                prm->setValueNotifyingHost (prm->convertTo0to1 ((float) best));
+            learnSlot = -1;
+        }
+    }
+    for (int i = 0; i < ds::kNumSlots; ++i)
+        slots[i].learn.setButtonText (i == learnSlot ? "Move..." : "Learn");
     bankBtn.setToggleState (proc.bankJazz.load(), dontSendNotification);
     arpBtn.setToggleState (proc.arpOn.load(), dontSendNotification);
     latchBtn.setToggleState (proc.latch.load(), dontSendNotification);
@@ -524,10 +633,6 @@ void DualSenseEditor::drawBackground (Graphics& g, int w, int h)
     ColourGradient bez (Colour (0xff0a0b0d), 0, sb.getY(), Colour (0xff373b42), 0, sb.getBottom(), false);
     g.setGradientFill (bez); g.fillRoundedRectangle (sb, 14.0f);
     g.setColour (Colours::black); g.drawRoundedRectangle (sb, 14.0f, 2.0f);
-    // lower panel inset
-    const Rectangle<float> panel (cw + 10.0f, (float) screen.getBottom() + 18.0f, (float) (w - 2 * cw - 20), (float) (h - screen.getBottom() - 28));
-    g.setColour (Colours::black.withAlpha (0.28f)); g.fillRoundedRectangle (panel, 8.0f);
-    g.setColour (Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (panel, 8.0f, 1.0f);
     // screws
     for (float sx : { (float) cw + 10.0f, (float) w - cw - 10.0f })
         for (float sy : { 10.0f, (float) h - 10.0f })
@@ -553,42 +658,94 @@ void DualSenseEditor::paint (Graphics& g)
 
 void DualSenseEditor::resized()
 {
-    const int cw = 26, m = 14;
-    auto area = getLocalBounds().withTrimmedLeft (cw).withTrimmedRight (cw);
+    const int cw = 26, x0 = cw + 12, width = getWidth() - 2 * (cw + 12);
 
-    // top bar (compact): controller selector top-right, small
-    auto top = area.removeFromTop (58).reduced (m, 8);
+    // top bar: controller selector, small, top right
     {
-        auto right = top.removeFromRight (560);
-        auto row1 = right.removeFromTop (24);
-        recentreBtn.setBounds (row1.removeFromRight (92).reduced (1));
-        reconnectBtn.setBounds (row1.removeFromRight (82).reduced (1));
-        rescanBtn.setBounds (row1.removeFromRight (50).reduced (1));
-        deviceBox.setBounds (row1.reduced (1));
+        Rectangle<int> right (x0 + width - 560, 8, 560, 42);
+        auto row = right.removeFromTop (24);
+        recentreBtn.setBounds (row.removeFromRight (92).reduced (1));
+        reconnectBtn.setBounds (row.removeFromRight (82).reduced (1));
+        rescanBtn.setBounds (row.removeFromRight (50).reduced (1));
+        deviceBox.setBounds (row.reduced (1));
         status.setBounds (right.withTrimmedTop (3));
     }
-    area.removeFromTop (14);
-    screen.setBounds (area.removeFromTop (262).reduced (m + 6, 0));
-    area.removeFromTop (22);
+    screen.setBounds (x0, 68, width, 176);
 
-    // controls
-    auto panel = area.reduced (m + 4, 4);
-    auto row0 = panel.removeFromTop (44);
+    // global row
     {
-        const int cwid = (row0.getWidth() - 7 * 8) / 8;
-        auto place = [&] (Component& c) { c.setBounds (row0.removeFromLeft (cwid)); row0.removeFromLeft (8); };
-        place (presetBox); // preset first
-        for (auto& c : choices) place (*c);
+        Rectangle<int> row (x0, 254, width, 42);
+        auto pr = row.removeFromLeft (200);
+        presetLabel.setBounds (pr.removeFromTop (14));
+        presetBox.setBounds (pr.reduced (0, 1));
+        row.removeFromLeft (10);
+        choice ("key").setBounds (row.removeFromLeft (80)); row.removeFromLeft (10);
+        choice ("scale").setBounds (row.removeFromLeft (140)); row.removeFromLeft (14);
+        row = row.withTrimmedTop (14);
+        const int tw = (row.getWidth() - 4 * 8) / 5;
+        for (auto* b : { &bankBtn, &arpBtn, &latchBtn, &r2Btn, &ledBtn }) { b->setBounds (row.removeFromLeft (tw)); row.removeFromLeft (8); }
     }
-    presetBox.setBounds (presetBox.getBounds().withTrimmedTop (20).reduced (0, 1));
     {
-        auto tg = panel.removeFromTop (30).reduced (0, 2);
-        const int tw = (tg.getWidth() - 4 * 8) / 5;
-        for (auto* b : { &bankBtn, &arpBtn, &latchBtn, &r2Btn, &ledBtn }) { b->setBounds (tg.removeFromLeft (tw)); tg.removeFromLeft (8); }
+        Rectangle<int> row (x0, 305, width, 26);
+        for (auto& t : tabs) { t.setBounds (row.removeFromLeft (180)); row.removeFromLeft (6); }
     }
-    const int perRow = 9, rows = 2;
-    const int kh = panel.getHeight() / rows, kw = panel.getWidth() / perRow;
-    for (size_t i = 0; i < knobs.size(); ++i)
-        knobs[i]->setBounds (panel.getX() + (int) (i % perRow) * kw, panel.getY() + (int) (i / perRow) * kh, kw, kh);
+    const Rectangle<int> page (x0, 338, width, 370);
+    soundPage.setBounds (page); modPage.setBounds (page); playPage.setBounds (page);
+
+    auto rowOfKnobs = [this] (Rectangle<int> r, std::initializer_list<const char*> ids)
+    {
+        const int w = r.getWidth() / (int) ids.size();
+        for (auto* id : ids) knob (id).setBounds (r.removeFromLeft (w));
+    };
+    auto rowOfChoices = [this] (Rectangle<int> r, std::initializer_list<const char*> ids)
+    {
+        const int w = r.getWidth() / (int) ids.size();
+        for (auto* id : ids) choice (id).setBounds (r.removeFromLeft (w).reduced (4, 0));
+    };
+
+    // ---- SOUND
+    soundPage.panels = { { "OSCILLATORS", { 0, 0, 508, 252 } }, { "ENVELOPE", { 0, 260, 508, 110 } },
+                         { "FILTER", { 516, 0, width - 516, 160 } }, { "EFFECTS", { 516, 168, width - 516, 202 } } };
+    rowOfChoices ({ 6, 22, 496, 38 }, { "wave", "waveB", "leadWave" });
+    rowOfKnobs ({ 6, 68, 496, 88 }, { "unison", "detune", "spread", "pw", "bass" });
+    rowOfKnobs ({ 6, 158, 496, 88 }, { "bLevel", "bOct", "bSemi", "sub", "noise" });
+    rowOfKnobs ({ 6, 276, 496, 90 }, { "attack", "decay", "sustain", "release", "glide" });
+    const int rw = width - 516 - 12;
+    choice ("filterType").setBounds (526, 22, 160, 38);
+    rowOfKnobs ({ 522, 64, rw, 90 }, { "cutoff", "res", "drive", "fenvAmt", "fenvDecay" });
+    choice ("delayDiv").setBounds (526, 190, 160, 38);
+    rowOfKnobs ({ 522, 250, rw, 96 }, { "chorus", "delay", "delayFb", "reverb", "revSize", "volume" });
+
+    // ---- TILT & ASSIGN
+    modPage.panels = { { "ASSIGNMENTS  (source  >  target, amount)", { 0, 0, 656, 370 } },
+                       { "TILT", { 664, 0, width - 664, 130 } }, { "LFO", { 664, 138, width - 664, 232 } } };
+    for (int i = 0; i < ds::kNumSlots; ++i)
+    {
+        auto& sl = slots[i];
+        const int y = 26 + i * 39;
+        sl.number.setBounds (8, y, 22, 28);
+        sl.source.setBounds (32, y + 2, 164, 24);
+        sl.target.setBounds (204, y + 2, 150, 24);
+        sl.amount.setBounds (360, y, 222, 28);
+        sl.learn.setBounds (588, y + 2, 60, 24);
+    }
+    hint.setBounds (10, 342, 636, 20);
+    rowOfKnobs ({ 668, 26, width - 672, 94 }, { "bendRange", "tiltRange", "tiltDead", "tiltSmooth" });
+    choice ("lfoShape").setBounds (676, 164, 160, 38);
+    rowOfKnobs ({ 668, 220, width - 672, 100 }, { "lfoRate", "lfoPitch", "lfoCut" });
+
+    // ---- BUTTONS & CHORDS
+    playPage.panels = { { "CONTROLLER BUTTONS", { 0, 0, 500, 370 } }, { "CHORDS, MELODY, ARPEGGIO", { 508, 0, width - 508, 370 } } };
+    for (int i = 0; i < ds::kNumAssignable; ++i)
+    {
+        auto& c = choice (ds::assignableIds[i]);
+        c.setBounds (i % 2 == 0 ? 12 : 256, 30 + (i / 2) * 62, 232, 40);
+    }
+    rowOfChoices ({ 514, 26, width - 520, 38 }, { "baseDegree", "arpRate", "arpPattern" });
+    rowOfKnobs ({ 514, 90, width - 520, 100 }, { "octave", "leadOct", "inversion" });
+    rowOfKnobs ({ 514, 202, width - 520, 100 }, { "strum", "r2Curve", "arpRange" });
+    leadBtn.setBounds (522, 320, 230, 30);
+    colourBtn.setBounds (762, 320, 240, 30);
     bg = {};
+    repaint();
 }

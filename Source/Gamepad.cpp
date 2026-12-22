@@ -70,10 +70,14 @@ void GamepadHub::openPreferred()
     hasLed = SDL_GameControllerHasLED (pad) == SDL_TRUE;
     hasAccel = SDL_GameControllerHasSensor (pad, SDL_SENSOR_ACCEL) == SDL_TRUE;
     if (hasAccel) SDL_GameControllerSetSensorEnabled (pad, SDL_SENSOR_ACCEL, SDL_TRUE);
+    hasGyro = SDL_GameControllerHasSensor (pad, SDL_SENSOR_GYRO) == SDL_TRUE;
+    if (hasGyro) SDL_GameControllerSetSensorEnabled (pad, SDL_SENSOR_GYRO, SDL_TRUE);
+    angleValid = false;
+    settleTicks = 60; // recentre only once the sensor readings have settled (~0.5 s)
+    offRoll = offPitch = 0;
     const char* nm = SDL_GameControllerName (pad);
     connectedName = nm != nullptr ? juce::String (nm) : juce::String ("Controller");
     lastLed = 0xffffffffu;
-    recentreRequested = true;
     state.connected = true;
 }
 
@@ -86,6 +90,8 @@ void GamepadHub::closePad()
     state.buttons = 0;
     state.lt = state.rt = state.lx = state.ly = state.rx = state.ry = 0;
     state.tiltRoll = state.tiltPitch = 0;
+    state.rollDeg = state.pitchDeg = 0;
+    state.shake = state.tx = state.ty = 0;
 }
 
 void GamepadHub::selectDevice (const juce::String& name)
@@ -180,19 +186,66 @@ void GamepadHub::readState()
     stick (ax (SDL_CONTROLLER_AXIS_RIGHTX), ax (SDL_CONTROLLER_AXIS_RIGHTY), ox, oy);
     state.rx = ox; state.ry = oy;
 
+    // ---- orientation: gyroscope (fast, precise) corrected by the accelerometer (no drift)
     if (hasAccel)
     {
-        float a[3] = { 0, 0, 0 };
-        if (SDL_GameControllerGetSensorData (pad, SDL_SENSOR_ACCEL, a, 3) == 0)
+        float a[3] = { 0, 0, 0 }, w[3] = { 0, 0, 0 };
+        const bool gotA = SDL_GameControllerGetSensorData (pad, SDL_SENSOR_ACCEL, a, 3) == 0;
+        const bool gotW = hasGyro && SDL_GameControllerGetSensorData (pad, SDL_SENSOR_GYRO, w, 3) == 0;
+        const float g = std::sqrt (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        if (gotA && g > 1.0f)
         {
-            rawRoll  = juce::jlimit (-1.0f, 1.0f, a[0] / 9.81f);
-            rawPitch = juce::jlimit (-1.0f, 1.0f, a[2] / 9.81f);
-            smRoll  += 0.18f * (rawRoll - smRoll);
-            smPitch += 0.18f * (rawPitch - smPitch);
+            constexpr float toDeg = 57.29578f;
+            const float accRoll  = std::atan2 (-a[0], std::sqrt (a[1] * a[1] + a[2] * a[2])) * toDeg;
+            const float accPitch = std::atan2 (-a[2], std::sqrt (a[0] * a[0] + a[1] * a[1])) * toDeg;
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            const float dt = juce::jlimit (0.001f, 0.05f, (float) (now - lastSensorMs) * 0.001f);
+            lastSensorMs = now;
+            if (! angleValid) { angRoll = accRoll; angPitch = accPitch; angleValid = true; }
+            else
+            {
+                const float k = gotW ? std::exp (-dt / 0.25f) : 0.0f;
+                const float predRoll  = gotW ? angRoll  - w[2] * toDeg * dt : angRoll;
+                const float predPitch = gotW ? angPitch + w[0] * toDeg * dt : angPitch;
+                angRoll  = k * predRoll  + (1.0f - k) * accRoll;
+                angPitch = k * predPitch + (1.0f - k) * accPitch;
+            }
         }
-        if (recentreRequested.exchange (false)) { offRoll = smRoll; offPitch = smPitch; }
-        state.tiltRoll  = juce::jlimit (-1.0f, 1.0f, (smRoll - offRoll) * 1.5f);
-        state.tiltPitch = juce::jlimit (-1.0f, 1.0f, (smPitch - offPitch) * 1.5f);
+        if (gotW)
+            state.shake = juce::jlimit (0.0f, 1.0f, (std::sqrt (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) - 0.6f) / 7.0f);
+
+        if (settleTicks > 0 && --settleTicks == 0) recentreRequested = true;
+        if (recentreRequested.exchange (false)) { offRoll = angRoll; offPitch = angPitch; }
+
+        const float range = juce::jmax (5.0f, state.tiltRange.load());
+        const float dead = state.tiltDead.load();
+        const float smooth = juce::jlimit (0.0f, 1.0f, state.tiltSmooth.load());
+        const float coef = 1.0f - 0.95f * smooth;
+        auto shape = [&] (float deg)
+        {
+            const float m = std::abs (deg);
+            if (m <= dead) return 0.0f;
+            return std::copysign (juce::jmin (1.0f, (m - dead) / juce::jmax (1.0f, range - dead)), deg);
+        };
+        const float r = settleTicks > 0 ? 0.0f : angRoll - offRoll;
+        const float p = settleTicks > 0 ? 0.0f : angPitch - offPitch;
+        outRoll  += coef * (r - outRoll);
+        outPitch += coef * (p - outPitch);
+        state.rollDeg = outRoll; state.pitchDeg = outPitch;
+        state.tiltRoll = shape (outRoll);
+        state.tiltPitch = shape (outPitch);
+    }
+
+    // ---- touchpad finger
+    if (SDL_GameControllerGetNumTouchpads (pad) > 0)
+    {
+        Uint8 down = 0; float x = 0, y = 0, pressure = 0;
+        if (SDL_GameControllerGetTouchpadFinger (pad, 0, 0, &down, &x, &y, &pressure) == 0 && down)
+        {
+            state.tx = x * 2.0f - 1.0f;
+            state.ty = 1.0f - y * 2.0f;
+        }
+        else state.tx = state.ty = 0;
     }
 }
 } // namespace ds
