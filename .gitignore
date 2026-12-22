@@ -1,0 +1,4 @@
+build/
+.companion-cache/
+.DS_Store
+*.user

@@ -1,0 +1,6 @@
+#!/bin/bash
+# Remove the Gatekeeper quarantine flag from what we installed (unsigned build).
+for f in "/Library/Audio/Plug-Ins/VST3/DualSense Synth.vst3" "/Library/Audio/Plug-Ins/Components/DualSense Synth.component" "/Applications/DualSense Synth.app"; do
+  [ -e "$f" ] && xattr -dr com.apple.quarantine "$f" 2>/dev/null
+done
+exit 0
