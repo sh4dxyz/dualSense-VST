@@ -13,13 +13,15 @@ env:
 
 jobs:
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=$BUILD_TYPE
+        shell: bash
+        run: bash packaging/ci/run_logged.sh cmake -S . -B build -DCMAKE_BUILD_TYPE=$BUILD_TYPE
       - name: Build
-        run: cmake --build build --config $BUILD_TYPE --parallel 4
+        shell: bash
+        run: bash packaging/ci/run_logged.sh cmake --build build --config $BUILD_TYPE --parallel 4
       - name: Ad-hoc sign + create installer (.pkg)
         run: bash packaging/macos/make_pkg.sh
       - uses: actions/upload-artifact@v4
@@ -32,9 +34,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+        shell: bash
+        run: bash packaging/ci/run_logged.sh cmake -S . -B build -A x64
       - name: Build
-        run: cmake --build build --config Release --parallel 4
+        shell: bash
+        run: bash packaging/ci/run_logged.sh cmake --build build --config Release --parallel 4
       - name: Package
         shell: pwsh
         run: ./packaging/windows/package.ps1
